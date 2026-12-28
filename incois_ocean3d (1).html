@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INCOIS Ocean3D — Interactive 3D Ocean Data Visualization</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- OrbitControls for Three.js -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <!-- Plotly.js for Depth-vs-Variable Profile Charts -->
+  <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+  <!-- Google Fonts: Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: #050d1a;
+      color: #e2e8f0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    /* Custom Glassmorphism */
+    .glass {
+      background: rgba(8, 20, 38, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(56, 189, 248, 0.18);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    }
+    .glass-strong {
+      background: rgba(6, 16, 32, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(34, 211, 238, 0.25);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65);
+    }
+    /* Custom Range Slider */
+    input[type=range] {
+      -webkit-appearance: none;
+      background: rgba(30, 41, 59, 0.85);
+      height: 5px;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #22d3ee;
+      cursor: pointer;
+      border: 2px solid #050d1a;
+      box-shadow: 0 0 8px rgba(34, 211, 238, 0.8);
+      transition: transform 0.15s ease;
+    }
+    input[type=range]::-webkit-slider-thumb:hover {
+      transform: scale(1.18);
+    }
+    /* Scrollbar styling */
+    .custom-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(34, 211, 238, 0.4); border-radius: 999px; }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 0;
+    }
+    .pulse-dot {
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.55; transform: scale(1.25); }
+    }
+    /* Toast Notification */
+    #toast-container {
+      position: fixed;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="bg-[#050d1a] text-slate-200 antialiased">
+
+  <!-- 3D WebGL Canvas Container -->
+  <div id="canvas-container"></div>
+
+  <!-- TOP NAVIGATION BAR -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl glass">
+    <!-- Branding -->
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/>
+          <path stroke-linecap="round" stroke-linejoin="round" d="M2 18c2-1.5 4 1.5 6 0s4-1.5 6 0 4 1.5 6 0"/>
+        </svg>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">INCOIS <span class="text-cyan-400">Ocean3D</span></h1>
+          <span class="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">P132</span>
+        </div>
+        <p class="text-[11px] text-slate-400 leading-none">Indian Ocean EEZ • 3D Model & In-Situ Platform</p>
+      </div>
+    </div>
+
+    <!-- Dynamic Colorbar Legend (Top Center) -->
+    <div class="hidden lg:flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-slate-900/60 border border-slate-700/60">
+      <span id="legend-var-name" class="text-xs font-semibold text-cyan-300 whitespace-nowrap">Temperature (°C)</span>
+      <div class="flex flex-col gap-0.5 w-44">
+        <div id="legend-gradient-bar" class="h-2.5 w-full rounded-full"></div>
+        <div class="flex justify-between text-[10px] text-slate-400 font-mono">
+          <span id="legend-min">4.0</span>
+          <span id="legend-mid">17.5</span>
+          <span id="legend-max">31.0</span>
+        </div>
+      </div>
+      <span id="legend-scale-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-600/50">LIN</span>
+    </div>
+
+    <!-- Mode Toggle & Quick Actions -->
+    <div class="flex items-center gap-2">
+      <div class="flex items-center p-1 rounded-xl bg-slate-900/80 border border-slate-700/70">
+        <button id="btn-mode-beginner" onclick="setMode('beginner')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-all bg-cyan-500 text-slate-950 shadow">
+          Beginner
+        </button>
+        <button id="btn-mode-advanced" onclick="setMode('advanced')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-all text-slate-400 hover:text-white">
+          Advanced
+        </button>
+      </div>
+      <button onclick="resetCamera()" title="Reset 3D View" class="p-2 rounded-xl bg-slate-800/70 hover:bg-slate-700/80 border border-slate-600/40 text-slate-300 hover:text-white transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- LEFT CONTROL PANEL -->
+  <aside id="left-panel" class="fixed top-20 left-3 bottom-24 z-20 w-72 sm:w-80 rounded-2xl glass flex flex-col overflow-hidden transition-all duration-300">
+    <div class="px-4 py-3 border-b border-slate-700/50 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-cyan-400 pulse-dot"></span>
+        <span id="panel-title" class="text-xs font-semibold uppercase tracking-wider text-slate-200">Ocean Explorer</span>
+      </div>
+      <span id="mode-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Outreach</span>
+    </div>
+
+    <div class="flex-1 overflow-y-auto custom-scroll p-4 space-y-4">
+      <!-- Variable Selector (Always Visible) -->
+      <div>
+        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Ocean Variable</label>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button data-var="temperature" onclick="selectVariable('temperature')" class="var-btn active px-2.5 py-2 rounded-xl text-xs font-medium border transition text-left bg-cyan-500/20 border-cyan-400/60 text-cyan-200">
+            🌡️ Temp (°C)
+          </button>
+          <button data-var="salinity" onclick="selectVariable('salinity')" class="var-btn px-2.5 py-2 rounded-xl text-xs font-medium border transition text-left bg-slate-800/60 border-slate-700/60 text-slate-300 hover:border-slate-500">
+            🧂 Salinity (PSU)
+          </button>
+          <button data-var="currents" onclick="selectVariable('currents')" class="var-btn px-2.5 py-2 rounded-xl text-xs font-medium border transition text-left bg-slate-800/60 border-slate-700/60 text-slate-300 hover:border-slate-500">
+            🌊 Currents (m/s)
+          </button>
+          <button data-var="chlorophyll" onclick="selectVariable('chlorophyll')" class="var-btn px-2.5 py-2 rounded-xl text-xs font-medium border transition text-left bg-slate-800/60 border-slate-700/60 text-slate-300 hover:border-slate-500">
+            🌿 Chlorophyll
+          </button>
+        </div>
+      </div>
+
+      <!-- Beginner-Friendly Explainer Card -->
+      <div id="beginner-explainer" class="p-3 rounded-xl bg-cyan-950/40 border border-cyan-500/25">
+        <div class="flex items-start gap-2">
+          <span class="text-sm mt-0.5">💡</span>
+          <div>
+            <h4 class="text-xs font-semibold text-cyan-300" id="explainer-title">What is Sea Temperature?</h4>
+            <p class="text-[11px] text-slate-300 leading-relaxed mt-1" id="explainer-text">
+              Shows how warm or cold the ocean is from the sunlit surface down to 2,000m deep. Warm pools drive monsoons and cyclones in the Bay of Bengal!
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Depth Slice Navigation (Always Visible) -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-xs">
+          <span class="text-slate-300 font-medium">Active Depth Slice</span>
+          <span id="depth-value" class="font-mono text-cyan-300 font-semibold">0 m (Surface)</span>
+        </div>
+        <input id="depth-slider" type="range" min="0" max="5" step="1" value="0" class="w-full" oninput="updateDepthSlice(this.value)">
+        <div class="flex justify-between text-[10px] text-slate-500 font-mono">
+          <span>0m</span><span>50m</span><span>200m</span><span>500m</span><span>1000m</span><span>2000m</span>
+        </div>
+      </div>
+
+      <!-- Vertical Exaggeration Slider (Always Visible) -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-xs">
+          <span class="text-slate-300 font-medium">Vertical Exaggeration</span>
+          <span id="exag-value" class="font-mono text-cyan-300 font-semibold">45x</span>
+        </div>
+        <input id="exag-slider" type="range" min="1" max="100" step="1" value="45" class="w-full" oninput="updateExaggeration(this.value)">
+        <p class="text-[10px] text-slate-400">Stretches ocean depth so thin layers are easy to inspect in 3D.</p>
+      </div>
+
+      <!-- Sensor Overlay Legend (Always Visible) -->
+      <div class="pt-2 border-t border-slate-700/50">
+        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">In-Situ Observations (Click in 3D)</label>
+        <div class="space-y-1.5 text-[11px]">
+          <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-800/40">
+            <span class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-orange-400 shadow shadow-orange-400/70"></span> Argo Profiling Floats</span>
+            <span class="font-mono text-slate-400">6</span>
+          </div>
+          <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-800/40">
+            <span class="flex items-center gap-2"><span class="w-2.5 h-2.5 rotate-45 bg-cyan-400 shadow shadow-cyan-400/70"></span> Underwater Gliders</span>
+            <span class="font-mono text-slate-400">3</span>
+          </div>
+          <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-800/40">
+            <span class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-400 shadow shadow-emerald-400/70"></span> CTD / BGC Moorings</span>
+            <span class="font-mono text-slate-400">3</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADVANCED MODE ONLY SECTION -->
+      <div id="advanced-controls" class="hidden pt-3 border-t border-cyan-500/30 space-y-4">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">Forecaster Controls</span>
+          <span class="text-[10px] text-slate-400">CF / OGC Ready</span>
+        </div>
+
+        <!-- Layer Toggles -->
+        <div class="space-y-2 text-xs">
+          <label class="flex items-center justify-between cursor-pointer p-2 rounded-lg bg-slate-800/50 hover:bg-slate-800/80 transition">
+            <span>Stacked Depth Slices (3D Volume)</span>
+            <input id="toggle-slices" type="checkbox" checked onchange="toggleAllSlices(this.checked)" class="accent-cyan-400 w-4 h-4">
+          </label>
+          <label class="flex items-center justify-between cursor-pointer p-2 rounded-lg bg-slate-800/50 hover:bg-slate-800/80 transition">
+            <span>3D Current Vectors (Animated)</span>
+            <input id="toggle-vectors" type="checkbox" checked onchange="toggleVectors(this.checked)" class="accent-cyan-400 w-4 h-4">
+          </label>
+        </div>
+
+        <!-- Customizable Colorbar Editor -->
+        <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-700/60 space-y-3">
+          <div class="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">Colorbar Editor</div>
+          <div>
+            <label class="block text-[10px] text-slate-400 mb-1">Color Palette</label>
+            <select id="palette-select" onchange="updateColorSettings()" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-600/60 text-xs text-slate-200 focus:outline-none focus:border-cyan-400">
+              <option value="thermal">Thermal / Plasma</option>
+              <option value="viridis">Viridis</option>
+              <option value="jet">Jet (Classic Ocean)</option>
+              <option value="ocean">Deep Ocean (Cyan-Blue)</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Min Range</label>
+              <input id="range-min" type="number" step="0.5" value="4" onchange="updateColorSettings()" class="w-full px-2 py-1 rounded-lg bg-slate-800 border border-slate-600/60 text-xs font-mono text-white">
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Max Range</label>
+              <input id="range-max" type="number" step="0.5" value="31" onchange="updateColorSettings()" class="w-full px-2 py-1 rounded-lg bg-slate-800 border border-slate-600/60 text-xs font-mono text-white">
+            </div>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] text-slate-300">Scale Type</span>
+            <div class="flex rounded-lg overflow-hidden border border-slate-600/60">
+              <button id="btn-scale-linear" onclick="setScale('linear')" class="px-2.5 py-1 text-[10px] font-semibold bg-cyan-500 text-slate-950">Linear</button>
+              <button id="btn-scale-log" onclick="setScale('log')" class="px-2.5 py-1 text-[10px] font-semibold bg-slate-800 text-slate-300">Log</button>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <div class="flex justify-between text-[11px]">
+              <span class="text-slate-300">Layer Opacity</span>
+              <span id="opacity-value" class="font-mono text-cyan-300">72%</span>
+            </div>
+            <input id="opacity-slider" type="range" min="15" max="100" value="72" class="w-full" oninput="updateOpacity(this.value)">
+          </div>
+        </div>
+
+        <!-- Data Ingestion & Extensibility Tools -->
+        <div class="space-y-2">
+          <div class="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">Data & Extensibility</div>
+          <label class="flex items-center justify-center gap-2 w-full px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-dashed border-cyan-500/40 text-xs font-medium text-cyan-300 cursor-pointer transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+            </svg>
+            Simulate NetCDF / CSV Upload
+            <input type="file" accept=".nc,.csv,.txt,.json" class="hidden" onchange="simulateUpload(this)">
+          </label>
+          <button onclick="openPluginModal()" class="w-full px-3 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/35 border border-blue-400/40 text-xs font-medium text-blue-200 transition flex items-center justify-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
+            </svg>
+            Plugin Registry (JSON Config)
+          </button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- RIGHT SLIDE-OVER INSPECTOR PANEL (Opens when clicking a Float/Glider/Mooring) -->
+  <aside id="inspector-panel" class="fixed top-20 right-3 bottom-24 z-30 w-80 sm:w-96 rounded-2xl glass-strong flex flex-col overflow-hidden transform translate-x-[120%] transition-transform duration-300 ease-out">
+    <div class="px-4 py-3 border-b border-cyan-500/25 flex items-center justify-between bg-slate-900/50">
+      <div class="flex items-center gap-2">
+        <span id="insp-dot" class="w-3 h-3 rounded-full bg-orange-400"></span>
+        <div>
+          <h3 id="insp-id" class="text-sm font-bold text-white leading-none">ARGO-2902267</h3>
+          <p id="insp-type" class="text-[10px] text-cyan-300 mt-0.5 uppercase tracking-wider">Argo Profiling Float</p>
+        </div>
+      </div>
+      <button onclick="closeInspector()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto custom-scroll p-4 space-y-3">
+      <!-- Metadata Grid -->
+      <div class="grid grid-cols-2 gap-2 text-[11px]">
+        <div class="p-2.5 rounded-xl bg-slate-900/60 border border-slate-700/50">
+          <span class="text-slate-400 block">Coordinates</span>
+          <span id="insp-coords" class="font-mono text-white font-medium">13.42°N, 86.18°E</span>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-900/60 border border-slate-700/50">
+          <span class="text-slate-400 block">Region</span>
+          <span id="insp-region" class="text-cyan-200 font-medium">Bay of Bengal</span>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-900/60 border border-slate-700/50 col-span-2">
+          <span class="text-slate-400 block">Latest Timestamp</span>
+          <span id="insp-time" class="font-mono text-slate-200">2026-12-25 14:30 UTC • Delayed/RT QC Pass</span>
+        </div>
+      </div>
+
+      <!-- Plotly Depth vs Variable Chart -->
+      <div class="rounded-xl bg-slate-900/70 border border-slate-700/60 p-2">
+        <div class="flex items-center justify-between px-2 pt-1 pb-1">
+          <span class="text-[11px] font-semibold text-slate-300">Observed vs. Model Profile</span>
+          <span id="insp-rmse" class="text-[10px] font-mono text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-full">RMSE: 0.24</span>
+        </div>
+        <div id="plotly-profile-chart" class="w-full h-64"></div>
+      </div>
+
+      <!-- Quick Science Note -->
+      <div id="insp-note" class="p-3 rounded-xl bg-blue-950/40 border border-blue-500/25 text-[11px] text-slate-300 leading-relaxed">
+        Strong thermocline detected between 50m and 180m depth, closely matching the numerical ocean model prediction.
+      </div>
+    </div>
+  </aside>
+
+  <!-- BOTTOM TIME-STEP ANIMATION BAR -->
+  <footer class="fixed bottom-3 left-3 right-3 z-20 px-4 py-2.5 rounded-2xl glass flex flex-wrap sm:flex-nowrap items-center gap-3">
+    <button id="btn-play" onclick="toggleAnimation()" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition shadow-lg shadow-cyan-500/25 shrink-0">
+      <svg id="play-icon" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      <span id="play-label">Play</span>
+    </button>
+
+    <div class="flex-1 flex items-center gap-3 min-w-[180px]">
+      <span class="text-[11px] font-mono text-slate-400 shrink-0">Day 1</span>
+      <input id="time-slider" type="range" min="1" max="12" step="1" value="1" class="w-full" oninput="setTimeStep(this.value)">
+      <span class="text-[11px] font-mono text-slate-400 shrink-0">Day 12</span>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0 text-xs">
+      <span class="text-slate-400">Forecast:</span>
+      <span id="time-label" class="font-mono text-cyan-300 font-semibold px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-700/60">Day 1 • 25 Dec 2026</span>
+    </div>
+  </footer>
+
+  <!-- EXTENSIBLE PLUGIN REGISTRY MODAL -->
+  <div id="plugin-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-2xl rounded-2xl glass-strong overflow-hidden flex flex-col max-h-[85vh]">
+      <div class="px-5 py-3.5 border-b border-cyan-500/25 flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold text-white">Extensible Sensor & Model Plugin Registry</h3>
+          <p class="text-[11px] text-slate-400">Modular JSON configuration • OGC WMS/WCS & CF-Convention compliant</p>
+        </div>
+        <button onclick="closePluginModal()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="p-5 overflow-y-auto custom-scroll">
+        <pre id="plugin-json-view" class="text-[11px] font-mono text-cyan-200 bg-slate-950/80 p-4 rounded-xl border border-slate-700/60 overflow-x-auto leading-relaxed"></pre>
+      </div>
+      <div class="px-5 py-3 border-t border-slate-700/50 flex justify-between items-center bg-slate-900/50">
+        <span class="text-[11px] text-emerald-300">✓ Add ADCP, HF-Radar, or ML products via config without rewriting core code</span>
+        <button onclick="closePluginModal()" class="px-4 py-1.5 rounded-xl bg-cyan-500 text-slate-950 text-xs font-bold hover:bg-cyan-400 transition">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast-container"></div>
+
+  <script>
+    // =========================================================================
+    // 1. GLOBAL STATE & CONFIGURATION
+    // =========================================================================
+    const DEPTH_LEVELS = [0, 50, 200, 500, 1000, 2000]; // meters
+    const state = {
+      mode: 'beginner',
+      variable: 'temperature',
+      depthIndex: 0,
+      exaggeration: 45,
+      timeStep: 1,
+      isPlaying: false,
+      palette: 'thermal',
+      minVal: 4,
+      maxVal: 31,
+      scale: 'linear',
+      opacity: 0.72,
+      showAllSlices: true,
+      showVectors: true,
+      selectedInstrument: null
+    };
+
+    const VARIABLE_META = {
+      temperature: {
+        name: 'Temperature (°C)',
+        unit: '°C',
+        min: 4, max: 31, palette: 'thermal',
+        explainerTitle: 'What is Sea Temperature?',
+        explainerText: 'Shows how warm or cold the ocean is from the sunlit surface down to 2,000m deep. Warm pools drive monsoons and cyclones in the Bay of Bengal!'
+      },
+      salinity: {
+        name: 'Salinity (PSU)',
+        unit: 'PSU',
+        min: 31.0, max: 36.5, palette: 'viridis',
+        explainerTitle: 'What is Ocean Salinity?',
+        explainerText: 'Measures how salty seawater is. The Bay of Bengal is fresher due to river inflow (Ganga/Brahmaputra), while the Arabian Sea is saltier due to high evaporation.'
+      },
+      currents: {
+        name: 'Current Speed (m/s)',
+        unit: 'm/s',
+        min: 0.0, max: 1.8, palette: 'jet',
+        explainerTitle: 'What are Ocean Currents?',
+        explainerText: '3D rivers of moving seawater. Arrows show direction and speed—vital for search-and-rescue, oil spill tracking, and safe ship routing.'
+      },
+      chlorophyll: {
+        name: 'Chlorophyll (mg/m³)',
+        unit: 'mg/m³',
+        min: 0.05, max: 4.5, palette: 'ocean',
+        explainerTitle: 'What is Chlorophyll?',
+        explainerText: 'Tracks tiny ocean plants (phytoplankton). High chlorophyll spots attract fish, helping INCOIS generate Potential Fishing Zone (PFZ) advisories!'
+      }
+    };
+
+    // Synthetic In-Situ Instruments distributed across Arabian Sea & Bay of Bengal
+    const INSTRUMENTS = [
+      { id: 'ARGO-2902267', type: 'Argo Float', color: 0xfb923c, hex: '#fb923c', lat: 13.42, lon: 86.18, x: 4.2, z: -0.6, region: 'Bay of Bengal', note: 'Sharp thermocline detected between 50m and 180m depth.' },
+      { id: 'ARGO-2902241', type: 'Argo Float', color: 0xfb923c, hex: '#fb923c', lat: 16.80, lon: 89.40, x: 5.8, z: -2.2, region: 'North Bay of Bengal', note: 'Freshwater lens observed in upper 40m due to river runoff.' },
+      { id: 'ARGO-2902189', type: 'Argo Float', color: 0xfb923c, hex: '#fb923c', lat: 8.95, lon: 82.10, x: 2.3, z: 2.0, region: 'South Bay of Bengal', note: 'High subsurface salinity signature of Indian Ocean water mass.' },
+      { id: 'ARGO-2902304', type: 'Argo Float', color: 0xfb923c, hex: '#fb923c', lat: 15.10, lon: 68.50, x: -4.2, z: -1.4, region: 'Arabian Sea', note: 'Strong evaporation elevates upper-layer salinity above 36.2 PSU.' },
+      { id: 'ARGO-2902318', type: 'Argo Float', color: 0xfb923c, hex: '#fb923c', lat: 11.20, lon: 71.80, x: -2.6, z: 0.7, region: 'Lakshadweep Sea', note: 'Warm pool core persists down to 75m depth.' },
+      { id: 'ARGO-2902155', type: 'Argo Float', color: 0xfb923c, hex: '#fb923c', lat: 6.40, lon: 74.90, x: -0.8, z: 3.3, region: 'Equatorial Indian Ocean', note: 'Cross-equatorial flow alters mid-depth current shear.' },
+      { id: 'GLIDER-IND04', type: 'Underwater Glider', color: 0x22d3ee, hex: '#22d3ee', lat: 12.10, lon: 83.20, x: 2.9, z: 0.2, region: 'Bay of Bengal Shelf', note: 'High-resolution transect captures coastal upwelling filament.' },
+      { id: 'GLIDER-IND07', type: 'Underwater Glider', color: 0x22d3ee, hex: '#22d3ee', lat: 17.60, lon: 70.10, x: -3.5, z: -2.6, region: 'North Arabian Sea', note: 'Subsurface chlorophyll maximum detected near 45m depth.' },
+      { id: 'GLIDER-IND11', type: 'Underwater Glider', color: 0x22d3ee, hex: '#22d3ee', lat: 9.80, lon: 79.40, x: 1.0, z: 1.4, region: 'Gulf of Mannar', note: 'Autonomous glider tracking rapid temperature anomaly.' },
+      { id: 'MOORING-BD08', type: 'CTD/BGC Mooring', color: 0x34d399, hex: '#34d399', lat: 17.85, lon: 89.20, x: 5.5, z: -2.9, region: 'Bay of Bengal Deep', note: 'Continuous hourly CTD + BGC oxygen telemetry online.' },
+      { id: 'MOORING-AD07', type: 'CTD/BGC Mooring', color: 0x34d399, hex: '#34d399', lat: 14.90, lon: 69.00, x: -3.9, z: -1.2, region: 'Arabian Sea Central', note: 'OMNI buoy measuring air-sea heat flux and ocean currents.' },
+      { id: 'MOORING-BD12', type: 'CTD/BGC Mooring', color: 0x34d399, hex: '#34d399', lat: 10.50, lon: 93.80, x: 7.4, z: 0.9, region: 'Andaman Sea', note: 'Monitoring internal waves and deep thermocline oscillations.' }
+    ];
+
+    // Extensible Plugin Registry Config
+    const PLUGIN_REGISTRY = {
+      schema_version: "2.1.0",
+      standard: "CF-1.8 / OGC WMS-WCS",
+      data_sources: [
+        { source_id: "incois_hycom", type: "model", format: "NetCDF", endpoint: "https://erddap.incois.gov.in/erddap/", variables: ["temperature", "salinity", "currents"] },
+        { source_id: "argo_india", type: "in_situ", format: "NetCDF/ASCII", parser_hook: "parse_argo_profile()", refresh_min: 30 },
+        { source_id: "incois_gliders", type: "in_situ", format: "CSV/ASCII", parser_hook: "parse_glider_transect()", refresh_min: 15 },
+        { source_id: "hf_radar_coast", type: "plugin_ready", format: "NetCDF", parser_hook: "parse_hf_radar_uv()", status: "enabled" },
+        { source_id: "adcp_moorings", type: "plugin_ready", format: "ASCII", parser_hook: "parse_adcp_bins()", status: "enabled" },
+        { source_id: "ml_pfz_v2", type: "ml_product", format: "Zarr/JSON", parser_hook: "load_ml_fishery_zone()", status: "ready" }
+      ]
+    };
+
+    // =========================================================================
+    // 2. COLOR PALETTES
+    // =========================================================================
+    function getColorHex(t, palette) {
+      t = Math.max(0, Math.min(1, t));
+      const stops = {
+        thermal: [[0, [13, 8, 135]], [0.35, [126, 3, 168]], [0.65, [204, 71, 120]], [0.85, [248, 149, 64]], [1, [240, 249, 33]]],
+        viridis: [[0, [68, 1, 84]], [0.3, [49, 104, 142]], [0.6, [53, 183, 121]], [1, [253, 231, 37]]],
+        jet: [[0, [0, 0, 140]], [0.25, [0, 140, 255]], [0.5, [0, 255, 140]], [0.75, [255, 220, 0]], [1, [220, 20, 20]]],
+        ocean: [[0, [4, 24, 52]], [0.35, [8, 88, 158]], [0.7, [34, 211, 238]], [1, [167, 243, 208]]]
+      };
+      const pal = stops[palette] || stops.thermal;
+      for (let i = 0; i < pal.length - 1; i++) {
+        if (t >= pal[i][0] && t <= pal[i + 1][0]) {
+          const lt = (t - pal[i][0]) / (pal[i + 1][0] - pal[i][0]);
+          const r = Math.round(pal[i][1][0] + lt * (pal[i + 1][1][0] - pal[i][1][0]));
+          const g = Math.round(pal[i][1][1] + lt * (pal[i + 1][1][1] - pal[i][1][1]));
+          const b = Math.round(pal[i][1][2] + lt * (pal[i + 1][1][2] - pal[i][1][2]));
+          return [r, g, b];
+        }
+      }
+      return [255, 255, 255];
+    }
+
+    function updateLegendBar() {
+      const bar = document.getElementById('legend-gradient-bar');
+      const cols = [];
+      for (let i = 0; i <= 10; i++) {
+        const [r, g, b] = getColorHex(i / 10, state.palette);
+        cols.push(`rgb(${r},${g},${b}) ${i * 10}%`);
+      }
+      bar.style.background = `linear-gradient(to right, ${cols.join(', ')})`;
+      document.getElementById('legend-var-name').textContent = VARIABLE_META[state.variable].name;
+      document.getElementById('legend-min').textContent = Number(state.minVal).toFixed(1);
+      document.getElementById('legend-max').textContent = Number(state.maxVal).toFixed(1);
+      document.getElementById('legend-mid').textContent = ((Number(state.minVal) + Number(state.maxVal)) / 2).toFixed(1);
+      document.getElementById('legend-scale-badge').textContent = state.scale === 'log' ? 'LOG' : 'LIN';
+    }
+
+    // Synthetic ocean field value at (u, v, depthIndex, timeStep)
+    function sampleFieldValue(u, v, dIdx, tStep, variable) {
+      const phase = tStep * 0.45;
+      const depthNorm = dIdx / (DEPTH_LEVELS.length - 1); // 0=surface, 1=2000m
+      const wave = Math.sin(u * 4.5 + phase) * Math.cos(v * 3.8 - phase * 0.6);
+      const eddy = Math.sin((u - 0.68) * 9 + phase * 0.5) * Math.cos((v - 0.48) * 9);
+
+      if (variable === 'temperature') {
+        const surf = 29.0 + 1.8 * wave + 1.1 * (u - 0.5);
+        return surf * Math.exp(-depthNorm * 1.9) + 4.2 + 0.5 * eddy * (1 - depthNorm);
+      } else if (variable === 'salinity') {
+        // Bay of Bengal (right, u > 0.55) fresher at surface; Arabian Sea (left, u < 0.45) saltier
+        const eastWest = u < 0.45 ? 35.9 : 32.3;
+        const surf = eastWest + 0.6 * wave;
+        return surf * (1 - depthNorm) + 34.8 * depthNorm;
+      } else if (variable === 'currents') {
+        const speed = 0.75 + 0.55 * Math.abs(Math.sin(u * 5.2 + v * 3.2 - phase)) + 0.35 * Math.abs(eddy);
+        return speed * (1 - depthNorm * 0.72);
+      } else { // chlorophyll
+        const coastBoost = Math.exp(-Math.pow((u - 0.46) * 5, 2)) * 1.9 + Math.exp(-Math.pow((u - 0.72) * 6, 2)) * 1.2;
+        const surf = 0.25 + coastBoost + 0.55 * Math.abs(wave);
+        return Math.max(0.05, surf * Math.exp(-depthNorm * 3.2));
+      }
+    }
+
+    // =========================================================================
+    // 3. THREE.JS SCENE SETUP
+    // =========================================================================
+    let scene, camera, renderer, controls, raycaster, mouse;
+    let sliceMeshes = [];
+    let currentVectorsGroup = new THREE.Group();
+    let instrumentMeshes = [];
+    let indiaMesh, seabedMesh;
+
+    function initThree() {
+      const container = document.getElementById('canvas-container');
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x050d1a);
+      scene.fog = new THREE.FogExp2(0x050d1a, 0.022);
+
+      camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
+      camera.position.set(0, 11.5, 16.5);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      container.appendChild(renderer.domElement);
+
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.maxPolarAngle = Math.PI * 0.49;
+      controls.minDistance = 5;
+      controls.maxDistance = 36;
+      controls.target.set(0, -1.2, 0);
+
+      // Lighting
+      scene.add(new THREE.AmbientLight(0x88bbee, 0.65));
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+      dirLight.position.set(10, 18, 12);
+      scene.add(dirLight);
+      const rimLight = new THREE.DirectionalLight(0x22d3ee, 0.45);
+      rimLight.position.set(-12, 6, -10);
+      scene.add(rimLight);
+
+      // Subtle Reference Grid (Sea Surface Boundary)
+      const grid = new THREE.GridHelper(18, 18, 0x1e3a5f, 0x0f2138);
+      grid.position.y = 0.01;
+      scene.add(grid);
+
+      // Stylized Indian Subcontinent & Sri Lanka Silhouette
+      buildIndiaCoastline();
+
+      // Stylized Bathymetry Seabed
+      buildBathymetry();
+
+      // Stacked Volumetric Depth Slices
+      buildDepthSlices();
+
+      // 3D Ocean Current Vectors
+      buildCurrentVectors();
+      scene.add(currentVectorsGroup);
+
+      // In-Situ Observation Markers (Argo, Gliders, Moorings)
+      buildInstruments();
+
+      raycaster = new THREE.Raycaster();
+      mouse = new THREE.Vector2();
+
+      renderer.domElement.addEventListener('click', onCanvasClick);
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    function buildIndiaCoastline() {
+      const shape = new THREE.Shape();
+      // Approximate stylized India coastline centered inside the 18x12 ocean basin
+      shape.moveTo(-4.8, -5.0);
+      shape.lineTo(-2.5, -5.0);
+      shape.lineTo(0.2, -5.0);
+      shape.lineTo(3.8, -4.6);
+      shape.lineTo(3.3, -3.2);
+      shape.lineTo(2.0, -1.8);
+      shape.lineTo(0.7, -0.4);
+      shape.lineTo(0.1, 1.0); // Kanyakumari tip
+      shape.lineTo(-0.8, 0.2);
+      shape.lineTo(-1.8, -1.6);
+      shape.lineTo(-2.9, -3.0);
+      shape.lineTo(-4.5, -3.6);
+      shape.closePath();
+
+      const extrudeSettings = { depth: 0.35, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.08, bevelSegments: 2 };
+      const geo = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+      geo.rotateX(Math.PI / 2);
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        emissive: 0x0a192f,
+        roughness: 0.7,
+        metalness: 0.2
+      });
+      indiaMesh = new THREE.Mesh(geo, mat);
+      indiaMesh.position.set(0.2, 0.38, -1.2);
+      scene.add(indiaMesh);
+
+      // Glowing coastline outline
+      const edges = new THREE.EdgesGeometry(geo);
+      const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.5 }));
+      indiaMesh.add(line);
+
+      // Sri Lanka
+      const slGeo = new THREE.CylinderGeometry(0.42, 0.5, 0.25, 8);
+      const slMesh = new THREE.Mesh(slGeo, mat);
+      slMesh.position.set(0.9, 0.14, 1.6);
+      scene.add(slMesh);
+    }
+
+    function buildBathymetry() {
+      const geo = new THREE.PlaneGeometry(18, 12, 32, 24);
+      geo.rotateX(-Math.PI / 2);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        const depth = Math.sin(x * 0.45) * Math.cos(z * 0.5) * 0.35 - 0.15;
+        pos.setY(i, depth);
+      }
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x0b1f3a,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.35
+      });
+      seabedMesh = new THREE.Mesh(geo, mat);
+      seabedMesh.position.y = -3.8;
+      scene.add(seabedMesh);
+    }
+
+    function createSliceTexture(dIdx) {
+      const w = 96, h = 64;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      const img = ctx.createImageData(w, h);
+      const minV = Number(state.minVal);
+      const maxV = Math.max(minV + 0.01, Number(state.maxVal));
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const val = sampleFieldValue(x / w, y / h, dIdx, state.timeStep, state.variable);
+          let norm = (val - minV) / (maxV - minV);
+          norm = Math.max(0, Math.min(1, norm));
+          if (state.scale === 'log') {
+            norm = Math.log10(1 + norm * 9);
+          }
+          const [r, g, b] = getColorHex(norm, state.palette);
+          const idx = (y * w + x) * 4;
+          img.data[idx] = r;
+          img.data[idx + 1] = g;
+          img.data[idx + 2] = b;
+          img.data[idx + 3] = 225;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    function buildDepthSlices() {
+      sliceMeshes.forEach(m => scene.remove(m));
+      sliceMeshes = [];
+      const geo = new THREE.PlaneGeometry(18, 12);
+      geo.rotateX(-Math.PI / 2);
+
+      for (let i = 0; i < DEPTH_LEVELS.length; i++) {
+        const tex = createSliceTexture(i);
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          opacity: i === state.depthIndex ? state.opacity : state.opacity * 0.22,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData = { depthIndex: i };
+        sliceMeshes.push(mesh);
+        scene.add(mesh);
+      }
+      applyVerticalExaggeration();
+    }
+
+    function refreshSliceTextures() {
+      sliceMeshes.forEach((mesh, i) => {
+        mesh.material.map.dispose();
+        mesh.material.map = createSliceTexture(i);
+        mesh.material.needsUpdate = true;
+      });
+      updateSliceVisibility();
+      updateLegendBar();
+    }
+
+    function updateSliceVisibility() {
+      sliceMeshes.forEach((mesh, i) => {
+        const isActive = i === state.depthIndex;
+        if (state.showAllSlices) {
+          mesh.visible = true;
+          mesh.material.opacity = isActive ? state.opacity : state.opacity * 0.2;
+        } else {
+          mesh.visible = isActive;
+          mesh.material.opacity = state.opacity;
+        }
+      });
+    }
+
+    function applyVerticalExaggeration() {
+      const maxSpan = 0.8 + (state.exaggeration / 100) * 5.2;
+      sliceMeshes.forEach((mesh, i) => {
+        const frac = i / (DEPTH_LEVELS.length - 1);
+        mesh.position.y = -frac * maxSpan;
+      });
+      if (seabedMesh) seabedMesh.position.y = -maxSpan - 0.35;
+      currentVectorsGroup.position.y = -(state.depthIndex / (DEPTH_LEVELS.length - 1)) * maxSpan + 0.12;
+      instrumentMeshes.forEach(group => {
+        const stem = group.userData.stem;
+        if (stem) {
+          stem.scale.y = maxSpan * 0.7;
+          stem.position.y = -(maxSpan * 0.35);
+        }
+      });
+    }
+
+    function buildCurrentVectors() {
+      while (currentVectorsGroup.children.length > 0) {
+        currentVectorsGroup.remove(currentVectorsGroup.children[0]);
+      }
+      const arrowMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.78 });
+      for (let x = -7.5; x <= 7.5; x += 1.9) {
+        for (let z = -4.5; z <= 4.5; z += 1.8) {
+          // Skip mainland India center
+          if (x > -2.5 && x < 2.2 && z < -0.5) continue;
+          const angle = Math.sin(x * 0.4 + state.timeStep * 0.4) * Math.cos(z * 0.4) * Math.PI;
+          const dir = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)).normalize();
+          const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(x, 0, z), 0.9, 0x38bdf8, 0.25, 0.16);
+          arrow.userData = { baseAngle: angle, x, z };
+          currentVectorsGroup.add(arrow);
+        }
+      }
+    }
+
+    function buildInstruments() {
+      INSTRUMENTS.forEach(inst => {
+        const group = new THREE.Group();
+        group.position.set(inst.x, 0.25, inst.z);
+
+        let geom;
+        if (inst.type === 'Argo Float') {
+          geom = new THREE.SphereGeometry(0.24, 16, 16);
+        } else if (inst.type === 'Underwater Glider') {
+          geom = new THREE.OctahedronGeometry(0.26, 0);
+        } else {
+          geom = new THREE.BoxGeometry(0.28, 0.28, 0.28);
+        }
+
+        const mat = new THREE.MeshStandardMaterial({
+          color: inst.color,
+          emissive: inst.color,
+          emissiveIntensity: 0.55,
+          roughness: 0.25
+        });
+        const marker = new THREE.Mesh(geom, mat);
+        marker.userData = { instrument: inst };
+        group.add(marker);
+
+        // Vertical depth profile line down into the water column
+        const stemGeo = new THREE.CylinderGeometry(0.025, 0.025, 1, 6);
+        const stemMat = new THREE.MeshBasicMaterial({ color: inst.color, transparent: true, opacity: 0.45 });
+        const stem = new THREE.Mesh(stemGeo, stemMat);
+        stem.position.y = -0.5;
+        group.add(stem);
+
+        group.userData = { marker, stem, inst };
+        scene.add(group);
+        instrumentMeshes.push(group);
+      });
+      applyVerticalExaggeration();
+    }
+
+    // =========================================================================
+    // 4. INTERACTIVITY & UI HANDLERS
+    // =========================================================================
+    function onCanvasClick(event) {
+      mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+
+      const markers = instrumentMeshes.map(g => g.userData.marker);
+      const intersects = raycaster.intersectObjects(markers);
+      if (intersects.length > 0) {
+        const inst = intersects[0].object.userData.instrument;
+        openInspector(inst);
+      }
+    }
+
+    function openInspector(inst) {
+      state.selectedInstrument = inst;
+      document.getElementById('insp-id').textContent = inst.id;
+      document.getElementById('insp-type').textContent = inst.type;
+      document.getElementById('insp-dot').style.backgroundColor = inst.hex;
+      document.getElementById('insp-coords').textContent = `${inst.lat.toFixed(2)}°N, ${inst.lon.toFixed(2)}°E`;
+      document.getElementById('insp-region').textContent = inst.region;
+      document.getElementById('insp-note').textContent = inst.note;
+      document.getElementById('insp-rmse').textContent = `RMSE: ${(0.14 + Math.random() * 0.22).toFixed(2)}`;
+      document.getElementById('inspector-panel').classList.remove('translate-x-[120%]');
+      renderProfileChart(inst);
+    }
+
+    function closeInspector() {
+      document.getElementById('inspector-panel').classList.add('translate-x-[120%]');
+      state.selectedInstrument = null;
+    }
+
+    function renderProfileChart(inst) {
+      const depths = [0, 20, 50, 100, 200, 400, 600, 1000, 1500, 2000];
+      const v = state.variable;
+      const obs = depths.map((d, i) => {
+        const noise = (Math.sin(i * 1.7 + inst.lat) * 0.28);
+        if (v === 'temperature') return Number((28.8 * Math.exp(-d / 420) + 4.0 + noise).toFixed(2));
+        if (v === 'salinity') return Number(((inst.lon < 77 ? 36.1 : 32.4) * Math.exp(-d / 1800) + (34.9 * (1 - Math.exp(-d / 1800))) + noise * 0.25).toFixed(2));
+        if (v === 'currents') return Number((Math.max(0.05, 1.15 * Math.exp(-d / 350) + noise * 0.15)).toFixed(2));
+        return Number((Math.max(0.02, 1.8 * Math.exp(-Math.pow((d - 40) / 80, 2)) + 0.08 + Math.abs(noise * 0.1))).toFixed(2));
+      });
+      const model = obs.map((val, i) => Number((val + Math.sin(i * 0.9) * (v === 'temperature' ? 0.35 : 0.08)).toFixed(2)));
+
+      const traceObs = {
+        x: obs, y: depths, mode: 'lines+markers', name: 'Observed (In-Situ)',
+        line: { color: inst.hex, width: 2.5 }, marker: { size: 5 }
+      };
+      const traceModel = {
+        x: model, y: depths, mode: 'lines', name: 'Model Prediction',
+        line: { color: '#38bdf8', width: 2, dash: 'dash' }
+      };
+      const layout = {
+        margin: { t: 10, r: 15, b: 40, l: 48 },
+        paper_bgcolor: 'transparent',
+        plot_bgcolor: 'rgba(15,23,42,0.45)',
+        font: { color: '#cbd5e1', size: 10, family: 'Inter' },
+        xaxis: { title: VARIABLE_META[v].name, gridcolor: 'rgba(148,163,184,0.12)' },
+        yaxis: { title: 'Depth (m)', autorange: 'reversed', gridcolor: 'rgba(148,163,184,0.12)' },
+        legend: { orientation: 'h', y: 1.15, x: 0.0 }
+      };
+      Plotly.newPlot('plotly-profile-chart', [traceObs, traceModel], layout, { displayModeBar: false, responsive: true });
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      const bBtn = document.getElementById('btn-mode-beginner');
+      const aBtn = document.getElementById('btn-mode-advanced');
+      const advPanel = document.getElementById('advanced-controls');
+      const explainer = document.getElementById('beginner-explainer');
+      const badge = document.getElementById('mode-badge');
+
+      if (mode === 'beginner') {
+        bBtn.className = 'px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-all bg-cyan-500 text-slate-950 shadow';
+        aBtn.className = 'px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-all text-slate-400 hover:text-white';
+        advPanel.classList.add('hidden');
+        explainer.classList.remove('hidden');
+        badge.textContent = 'Outreach';
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+        showToast('Switched to Beginner (Outreach) Mode');
+      } else {
+        aBtn.className = 'px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-all bg-cyan-500 text-slate-950 shadow';
+        bBtn.className = 'px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-all text-slate-400 hover:text-white';
+        advPanel.classList.remove('hidden');
+        explainer.classList.add('hidden');
+        badge.textContent = 'Forecaster';
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30';
+        showToast('Advanced Forecaster controls unlocked');
+      }
+    }
+
+    function selectVariable(varKey) {
+      state.variable = varKey;
+      const meta = VARIABLE_META[varKey];
+      state.minVal = meta.min;
+      state.maxVal = meta.max;
+      state.palette = meta.palette;
+
+      document.getElementById('range-min').value = meta.min;
+      document.getElementById('range-max').value = meta.max;
+      document.getElementById('palette-select').value = meta.palette;
+      document.getElementById('explainer-title').textContent = meta.explainerTitle;
+      document.getElementById('explainer-text').textContent = meta.explainerText;
+
+      document.querySelectorAll('.var-btn').forEach(btn => {
+        if (btn.dataset.var === varKey) {
+          btn.className = 'var-btn active px-2.5 py-2 rounded-xl text-xs font-medium border transition text-left bg-cyan-500/20 border-cyan-400/60 text-cyan-200';
+        } else {
+          btn.className = 'var-btn px-2.5 py-2 rounded-xl text-xs font-medium border transition text-left bg-slate-800/60 border-slate-700/60 text-slate-300 hover:border-slate-500';
+        }
+      });
+
+      refreshSliceTextures();
+      if (state.selectedInstrument) renderProfileChart(state.selectedInstrument);
+    }
+
+    function updateDepthSlice(idx) {
+      state.depthIndex = Number(idx);
+      const d = DEPTH_LEVELS[state.depthIndex];
+      document.getElementById('depth-value').textContent = d === 0 ? '0 m (Surface)' : `${d} m`;
+      updateSliceVisibility();
+      applyVerticalExaggeration();
+    }
+
+    function updateExaggeration(val) {
+      state.exaggeration = Number(val);
+      document.getElementById('exag-value').textContent = `${val}x`;
+      applyVerticalExaggeration();
+    }
+
+    function updateColorSettings() {
+      state.palette = document.getElementById('palette-select').value;
+      state.minVal = Number(document.getElementById('range-min').value);
+      state.maxVal = Number(document.getElementById('range-max').value);
+      refreshSliceTextures();
+    }
+
+    function setScale(type) {
+      state.scale = type;
+      document.getElementById('btn-scale-linear').className = type === 'linear' ? 'px-2.5 py-1 text-[10px] font-semibold bg-cyan-500 text-slate-950' : 'px-2.5 py-1 text-[10px] font-semibold bg-slate-800 text-slate-300';
+      document.getElementById('btn-scale-log').className = type === 'log' ? 'px-2.5 py-1 text-[10px] font-semibold bg-cyan-500 text-slate-950' : 'px-2.5 py-1 text-[10px] font-semibold bg-slate-800 text-slate-300';
+      refreshSliceTextures();
+    }
+
+    function updateOpacity(val) {
+      state.opacity = Number(val) / 100;
+      document.getElementById('opacity-value').textContent = `${val}%`;
+      updateSliceVisibility();
+    }
+
+    function toggleAllSlices(checked) {
+      state.showAllSlices = checked;
+      updateSliceVisibility();
+    }
+
+    function toggleVectors(checked) {
+      state.showVectors = checked;
+      currentVectorsGroup.visible = checked;
+    }
+
+    let animTimer = null;
+    function toggleAnimation() {
+      state.isPlaying = !state.isPlaying;
+      const label = document.getElementById('play-label');
+      const icon = document.getElementById('play-icon');
+      if (state.isPlaying) {
+        label.textContent = 'Pause';
+        icon.innerHTML = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+        animTimer = setInterval(() => {
+          const next = state.timeStep >= 12 ? 1 : state.timeStep + 1;
+          document.getElementById('time-slider').value = next;
+          setTimeStep(next);
+        }, 900);
+      } else {
+        label.textContent = 'Play';
+        icon.innerHTML = '<path d="M8 5v14l11-7z"/>';
+        clearInterval(animTimer);
+      }
+    }
+
+    function setTimeStep(step) {
+      state.timeStep = Number(step);
+      const day = 24 + state.timeStep;
+      const dateStr = day <= 31 ? `${day} Dec 2026` : `${day - 31} Jan 2027`;
+      document.getElementById('time-label').textContent = `Day ${step} • ${dateStr}`;
+      refreshSliceTextures();
+    }
+
+    function resetCamera() {
+      camera.position.set(0, 11.5, 16.5);
+      controls.target.set(0, -1.2, 0);
+      controls.update();
+    }
+
+    function simulateUpload(input) {
+      if (input.files && input.files[0]) {
+        const name = input.files[0].name;
+        showToast(`Ingested "${name}" via simulated xarray/CSV parser`);
+        input.value = '';
+      }
+    }
+
+    function openPluginModal() {
+      document.getElementById('plugin-json-view').textContent = JSON.stringify(PLUGIN_REGISTRY, null, 2);
+      const m = document.getElementById('plugin-modal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+
+    function closePluginModal() {
+      const m = document.getElementById('plugin-modal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function showToast(msg) {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      el.className = 'px-4 py-2 rounded-xl bg-cyan-950/90 border border-cyan-400/50 text-cyan-200 text-xs font-medium shadow-xl backdrop-blur-md transition-opacity duration-300';
+      el.textContent = msg;
+      container.innerHTML = '';
+      container.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; }, 2400);
+      setTimeout(() => { if (container.contains(el)) container.removeChild(el); }, 2750);
+    }
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    // =========================================================================
+    // 5. ANIMATION LOOP
+    // =========================================================================
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = performance.now() * 0.001;
+
+      // Gentle float bobbing on Argo/Glider/Mooring markers
+      instrumentMeshes.forEach((group, idx) => {
+        group.position.y = 0.28 + Math.sin(t * 2 + idx) * 0.06;
+        group.userData.marker.rotation.y += 0.008;
+      });
+
+      // Subtle animated oscillation on 3D current vectors
+      if (state.showVectors) {
+        currentVectorsGroup.children.forEach((arrow, idx) => {
+          const base = arrow.userData.baseAngle;
+          const a = base + Math.sin(t * 1.4 + idx * 0.3) * 0.22;
+          arrow.setDirection(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).normalize());
+        });
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.onload = function () {
+      initThree();
+      updateLegendBar();
+      animate();
+    };
+  </script>
+</body>
+</html>
